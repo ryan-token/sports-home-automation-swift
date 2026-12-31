@@ -10,6 +10,23 @@ set -eu
 cd "$(dirname "$0")/.."
 stage="${1:-prod}"
 
+# The Static Linux SDK only works with the swift.org toolchain pinned in .swift-version. With any other one
+# (usually Xcode's, when /usr/bin comes before Swiftly in PATH) the Lambda builds fail, and Swift Cloud still
+# exits with status 0. Release tags drop a trailing .0 (6.4.0 is swift-6.4-RELEASE).
+pinned="$(cat .swift-version)"
+found="$(swift --version 2>&1)" || true
+case "$found" in
+  *"(swift-${pinned%.0}-RELEASE)"*) ;;
+  *)
+    {
+      echo "error: deploying needs the swift.org Swift $pinned toolchain, but $(command -v swift || echo "no swift") reports:"
+      echo "$found"
+      echo "Put Swiftly first in PATH and try again: export PATH=\"\$HOME/.swiftly/bin:\$PATH\""
+    } >&2
+    exit 1
+    ;;
+esac
+
 # Swift 6.4's default build system (swiftbuild) writes static Linux products to
 # .build/out/Products/Release-staticlinux-aarch64, but Swift Cloud packages each
 # Lambda from .build/aarch64-swift-linux-musl/release, where only the deprecated
