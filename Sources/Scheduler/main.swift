@@ -16,9 +16,13 @@ struct SportsApiCronJob: CloudwatchDetail {
     static let name = "sports-api-cron-job"
 }
 
-let client = AWSClient()
-// Well inside the 10-second Lambda timeout, so a slow SQS is logged instead of killing the invocation
-let sqs = SQS(client: client, region: .useast1, timeout: .seconds(5))
+// Both are inside the 10-second Lambda timeout, so a slow SQS is logged instead of killing the invocation.
+// The SQS client's timeout covers a single attempt; the send timeout covers every retry and the waits between.
+let attemptTimeout: Int64 = 5
+let sendTimeout: Duration = .seconds(8)
+
+let client = AWSClient(retryPolicy: .init(retryPolicy: ConnectionResetRetry()))
+let sqs = SQS(client: client, region: .useast1, timeout: .seconds(attemptTimeout))
 
 let runtime = LambdaRuntime { (event: SportsApiCronJob, context: LambdaContext) async throws -> Bool in
     context.logger.info("Received cron event: \(event)")
@@ -39,7 +43,9 @@ let runtime = LambdaRuntime { (event: SportsApiCronJob, context: LambdaContext) 
     }
 
     do {
-        let response = try await sqs.sendMessageBatch(.init(entries: polls, queueUrl: queueUrl))
+        let response = try await withTimeout(sendTimeout) {
+            try await sqs.sendMessageBatch(.init(entries: polls, queueUrl: queueUrl))
+        }
         let failures = response.failed ?? []
         for failure in failures {
             context.logger.error("Failed to queue \(failure.id): \(failure.code) \(failure.message ?? "")")
